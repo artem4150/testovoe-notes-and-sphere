@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Заметки и 3D-сфера",
+  "version": "0.1.0",
+  "identifier": "com.medtestovoe.notes",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Заметки и 3D-сфера",
+      "width": 1000,
+      "height": 680,
+      "minWidth": 520,
+      "minHeight": 360
+    }]
+  },
+  "bundle": {
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"]
+  }
+}

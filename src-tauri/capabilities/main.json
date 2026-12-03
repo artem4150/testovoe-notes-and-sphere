@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Получение событий Rust в главном окне",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
