@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue, useStore } from 'jotai'
 import { useCallback, useState } from 'react'
 import { Palette } from 'lucide-react'
-import { mountSphere } from './scene'
+import { mountSphere, type SphereFrameStatus } from './scene'
 import { maxSphereSize, minSphereSize, sizeToStep, sphereSettings, sphereStorageError, stepToSize } from './settings'
 import './sphere.css'
 
@@ -16,17 +16,17 @@ export function SphereScreen() {
   const store = useStore()
   const [settings, change] = useAtom(sphereSettings)
   const storageError = useAtomValue(sphereStorageError)
-  const [sceneError, setSceneError] = useState<string>()
+  const [sceneStatus, setSceneStatus] = useState<SphereFrameStatus>('loading')
+  const [sceneAttempt, setSceneAttempt] = useState(0)
   const formattedSize = `${scaleLabel.format(settings.size)}×`
 
   const attachCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
     if (!canvas) return
+    setSceneStatus('loading')
     try {
-      const dispose = mountSphere(canvas, store)
-      setSceneError(undefined)
-      return dispose
+      return mountSphere(canvas, store, setSceneStatus)
     } catch {
-      setSceneError('Не удалось запустить 3D-сцену. Проверьте доступность WebGL.')
+      setSceneStatus('failed')
     }
   }, [store])
 
@@ -35,8 +35,15 @@ export function SphereScreen() {
       <h1 id="sphere-title" className="visually-hidden">3D-сфера</h1>
       <div className="sphere-layout">
         <div className="sphere-viewport">
-          <canvas ref={attachCanvas} tabIndex={0} aria-label="Область 3D-сцены. Перетаскивание поворачивает камеру, колесо меняет размер сферы." />
-          {sceneError && <p className="sphere-scene-error" role="alert">{sceneError}</p>}
+          <canvas key={sceneAttempt} ref={attachCanvas} data-ready={sceneStatus === 'ready'}
+            tabIndex={0} aria-label="Область 3D-сцены. Перетаскивание поворачивает камеру, колесо меняет размер сферы." />
+          {sceneStatus === 'loading' && <p className="scene-loading sphere-scene-status" role="status">Загружаем 3D-сцену…</p>}
+          {sceneStatus === 'failed' && <div className="sphere-scene-status sphere-scene-error">
+            <p role="alert">Не удалось отрисовать 3D-сцену.</p>
+            <button type="button" className="quiet-button" onClick={() => setSceneAttempt((attempt) => attempt + 1)}>
+              Повторить запуск
+            </button>
+          </div>}
         </div>
         <aside className="sphere-settings" aria-labelledby="sphere-settings-title">
           <h2 id="sphere-settings-title">Параметры сферы</h2>

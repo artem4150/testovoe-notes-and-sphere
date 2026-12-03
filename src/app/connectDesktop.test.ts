@@ -89,6 +89,43 @@ await test('note-created from the native menu opens the note and refreshes the v
   assert.equal(element('.note-row[aria-current] .note-row-title').textContent, created.title)
 })
 
+await test('closing can confirm the same attempt after an IPC failure', async (context) => {
+  const confirmations: unknown[] = []
+  const updates: unknown[] = []
+  await startDesktop(context, (command, args) => {
+    if (command === 'frontend_ready') return
+    if (command === 'get_notes') return [existing]
+    if (command === 'update_note') {
+      updates.push(args)
+      return { ...existing, body: 'Последняя правка' }
+    }
+    if (command === 'complete_close') {
+      confirmations.push(args)
+      if (confirmations.length === 1) return Promise.reject(new Error('IPC temporarily unavailable'))
+      return
+    }
+    assert.fail(`Unexpected command: ${command}`)
+  })
+
+  const { notes, store } = await import('./state')
+  const { closing } = await import('../notes/model')
+  const { sphereSettings } = await import('../sphere/settings')
+  act(() => {
+    notes.edit(existing.id, 'body', 'Последняя правка')
+    store.set(sphereSettings, { size: 1.5 })
+  })
+  await act(async () => { await emit('app-close-requested', { attemptId: 7 }) })
+  assert.equal(store.get(closing), true)
+  assert.equal(updates.length, 1)
+  const persisted: unknown = JSON.parse(localStorage.getItem('medtestovoe.sphere-settings.v1') ?? '{}')
+  assert.deepEqual(persisted, store.get(sphereSettings))
+  await act(async () => { await emit('app-close-requested', { attemptId: 7 }) })
+  assert.deepEqual(confirmations, [{ attemptId: 7, saved: true }, { attemptId: 7, saved: true }])
+  assert.equal(updates.length, 1)
+  await act(async () => { await emit('app-close-cancelled', { attemptId: 7 }) })
+  assert.equal(store.get(closing), false)
+})
+
 await test('a structured Rust write error is visible and retry saves the draft', async (context) => {
   context.mock.timers.enable({ apis: ['setTimeout'] })
   const error: NotesError = { code: 'WRITE_FAILED', message: 'Не удалось записать заметки. Повторите запись.' }

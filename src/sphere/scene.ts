@@ -7,6 +7,8 @@ import { PointLight } from '@babylonjs/core/Lights/pointLight'
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator'
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration'
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
+import { FloatingOriginCurrentScene } from '@babylonjs/core/Materials/floatingOriginMatrixOverrides'
+import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
@@ -83,10 +85,18 @@ function createStudio(scene: Scene) {
   shadows.normalBias = 0.016
   shadows.addShadowCaster(sphere)
 
-  return { sphere, ceramic }
+  const shadowMap = shadows.getShadowMap()
+  if (shadowMap) shadowMap.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE
+  return { sphere, ceramic, shadowMap }
 }
 
-export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof useStore>) {
+export type SphereFrameStatus = 'loading' | 'ready' | 'failed'
+
+export function mountSphere(
+  canvas: HTMLCanvasElement,
+  store: ReturnType<typeof useStore>,
+  onStatus: (status: SphereFrameStatus) => void,
+) {
   if (!Engine.IsSupported) throw new Error('В этом окне недоступен WebGL.')
   const engine = new Engine(canvas, true, undefined, true)
   const page = canvas.ownerDocument
@@ -97,9 +107,28 @@ export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof 
   let disposed = false
   let wheelRemainder = 0
   let skipRotationFrame = false
+  let needsRender = true
+  let firstFramePending = true
+  let readyToRender = false
+  let firstFrameTimer: ReturnType<typeof setTimeout> | undefined
 
   function resetRotationClock() {
     skipRotationFrame = true
+    needsRender = true
+    trackFirstFrame()
+  }
+
+  function trackFirstFrame() {
+    clearTimeout(firstFrameTimer)
+    if (firstFramePending && page.visibilityState === 'visible') {
+      firstFrameTimer = setTimeout(fail, 12_000)
+    }
+  }
+
+  function fail() {
+    if (disposed) return
+    dispose()
+    onStatus('failed')
   }
 
   function resizeWithWheel(event: WheelEvent) {
@@ -121,6 +150,7 @@ export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof 
   function dispose() {
     if (disposed) return
     disposed = true
+    clearTimeout(firstFrameTimer)
     engine.stopRenderLoop()
     unsubscribe?.()
     observer?.disconnect()
@@ -137,7 +167,7 @@ export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof 
     activeScene.clearColor = new Color4(0.79, 0.80, 0.81, 1)
     activeScene.imageProcessingConfiguration.toneMappingEnabled = true
     activeScene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES
-    const { sphere, ceramic } = createStudio(activeScene)
+    const { sphere, ceramic, shadowMap } = createStudio(activeScene)
 
     const orbit = new ArcRotateCamera('orbit', -Math.PI / 2.7, 0.94, initialCameraRadius, Vector3.Zero(), activeScene)
     camera = orbit
@@ -150,16 +180,22 @@ export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof 
     orbit.attachControl(canvas, false)
 
     let autoRotate = false
+    let appliedColor: string | undefined
     function applySettings() {
       if (disposed) return
       const settings = store.get(sphereSettings)
-      ceramic.albedoColor = Color3.FromHexString(settings.color).toLinearSpace()
+      if (appliedColor !== settings.color) {
+        appliedColor = settings.color
+        ceramic.albedoColor = Color3.FromHexString(settings.color).toLinearSpace()
+      }
       if (sphere.position.y !== settings.size) {
         sphere.scaling.setAll(settings.size)
         sphere.position.y = settings.size
         orbit.target.y = settings.size * 0.82
         orbit.radius = initialCameraRadius * Math.sqrt(Math.max(1, settings.size))
+        shadowMap?.resetRefreshCounter()
       }
+      needsRender = true
       if (autoRotate !== settings.autoRotate) {
         autoRotate = settings.autoRotate
         resetRotationClock()
@@ -167,10 +203,18 @@ export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof 
     }
 
     function resize() {
-      if (disposed) return
+      if (disposed || canvas.clientWidth === 0 || canvas.clientHeight === 0) return
       orbit.fovMode = canvas.clientWidth < canvas.clientHeight
         ? ArcRotateCamera.FOVMODE_HORIZONTAL_FIXED : ArcRotateCamera.FOVMODE_VERTICAL_FIXED
       engine.resize()
+      needsRender = true
+    }
+
+    function refreshResources() {
+      if (disposed) return
+      shadowMap?.resetRefreshCounter()
+      readyToRender = true
+      resetRotationClock()
     }
 
     applySettings()
@@ -180,15 +224,69 @@ export function mountSphere(canvas: HTMLCanvasElement, store: ReturnType<typeof 
     canvas.addEventListener('wheel', resizeWithWheel, { passive: false })
     page.addEventListener('visibilitychange', resetRotationClock)
     resize()
+    trackFirstFrame()
+    activeScene.executeWhenReady(refreshResources, true)
+    engine.onContextLostObservable.add(() => {
+      readyToRender = false
+      firstFramePending = true
+      onStatus('loading')
+      trackFirstFrame()
+    })
+    engine.onContextRestoredObservable.add(() => {
+      readyToRender = false
+      resize()
+      activeScene.executeWhenReady(refreshResources, true)
+    })
+
+    let drewSphere = false
+    sphere.onAfterRenderObservable.add(() => {
+      if (engine.currentRenderPassId === orbit.renderPassId) drewSphere = true
+    })
+    let renderedAlpha = orbit.alpha
+    let renderedBeta = orbit.beta
+    let renderedRadius = orbit.radius
     engine.runRenderLoop(() => {
-      if (disposed) return
+      if (disposed || !readyToRender || page.visibilityState !== 'visible'
+        || canvas.clientWidth === 0 || canvas.clientHeight === 0) return
+      // Camera.update() runs inside render before drawing. Poll inputs on idle frames
+      // so keyboard and pointer input can wake the scene without a second update.
+      if (!firstFramePending && !autoRotate && !needsRender) {
+        orbit.update()
+        if (renderedAlpha === orbit.alpha && renderedBeta === orbit.beta && renderedRadius === orbit.radius) return
+        render(false)
+        return
+      }
       // The first frame after resuming can include time spent in the background.
-      if (autoRotate && !skipRotationFrame && page.visibilityState === 'visible') {
+      if (autoRotate && !skipRotationFrame) {
         sphere.rotation.y += rotationRadiansPerSecond * engine.getDeltaTime() / 1000
       }
       skipRotationFrame = false
-      activeScene.render()
+      render(true)
     })
+
+    function render(updateCamera: boolean) {
+      needsRender = false
+      // Babylon installs scene-bound floating-origin state even when the feature is disabled.
+      const { getScene, eyeAtCamera } = FloatingOriginCurrentScene
+      try {
+        drewSphere = false
+        activeScene.render(updateCamera)
+        renderedAlpha = orbit.alpha
+        renderedBeta = orbit.beta
+        renderedRadius = orbit.radius
+      } catch {
+        fail()
+        return
+      } finally {
+        FloatingOriginCurrentScene.getScene = getScene
+        FloatingOriginCurrentScene.eyeAtCamera = eyeAtCamera
+      }
+      if (firstFramePending && drewSphere) {
+        firstFramePending = false
+        clearTimeout(firstFrameTimer)
+        onStatus('ready')
+      }
+    }
   } catch (error) {
     dispose()
     throw error

@@ -68,7 +68,13 @@ fn request_close(window: &WebviewWindow, action: CloseAction, prevent: impl FnOn
         return false;
     }
     prevent();
-    if lifecycle.pending.is_some() {
+    if let Some(attempt) = &lifecycle.pending {
+        let retry = attempt.saved.is_none();
+        let attempt_id = attempt.id;
+        drop(lifecycle);
+        if retry {
+            emit_close_request(window, attempt_id);
+        }
         return true;
     }
     lifecycle.next_id = lifecycle.next_id.wrapping_add(1);
@@ -84,13 +90,17 @@ fn request_close(window: &WebviewWindow, action: CloseAction, prevent: impl FnOn
     if let Err(error) = desktop.new_note.set_enabled(false) {
         eprintln!("{error}");
     }
+    emit_close_request(window, attempt_id);
+    true
+}
+
+fn emit_close_request(window: &WebviewWindow, attempt_id: u32) {
     if let Err(error) = window.emit("app-close-requested", CloseEvent { attempt_id }) {
         eprintln!("{error}");
         if let Err(error) = complete_close(window.clone(), attempt_id, false) {
             eprintln!("{error}");
         }
     }
-    true
 }
 
 #[tauri::command]

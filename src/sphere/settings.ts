@@ -41,6 +41,20 @@ function readSettings(): SphereSettings {
 
 const settings = atom(readSettings())
 export const sphereStorageError = atom(false)
+let pendingSave: ReturnType<typeof setTimeout> | undefined
+
+export const flushSphereSettings = atom(null, (get, set) => {
+  if (pendingSave === undefined && !get(sphereStorageError)) return
+  clearTimeout(pendingSave)
+  pendingSave = undefined
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(get(settings)))
+    set(sphereStorageError, false)
+  } catch {
+    set(sphereStorageError, true)
+  }
+})
+
 export const sphereSettings = atom(
   (get) => get(settings),
   (get, set, patch: Partial<SphereSettings>) => {
@@ -49,11 +63,7 @@ export const sphereSettings = atom(
     const changed = next.color !== current.color || next.size !== current.size || next.autoRotate !== current.autoRotate
     if (!changed && !get(sphereStorageError)) return
     if (changed) set(settings, next)
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next))
-      set(sphereStorageError, false)
-    } catch {
-      set(sphereStorageError, true)
-    }
+    clearTimeout(pendingSave)
+    pendingSave = setTimeout(() => set(flushSphereSettings), 150)
   },
 )

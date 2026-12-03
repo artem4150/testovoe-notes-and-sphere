@@ -31,7 +31,19 @@
 }
 .sphere-viewport canvas:active { cursor: grabbing; }
 .sphere-viewport canvas:focus-visible { outline-offset: -3px; }
-.sphere-scene-error { position: absolute; inset: auto 1rem 1rem; color: var(--danger); }
+.sphere-viewport canvas[data-ready="false"] { visibility: hidden; }
+.sphere-scene-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 20px;
+  color: #303438;
+  text-align: center;
+}
+.sphere-scene-status.scene-loading::before { border-color: #b6b8bb; border-top-color: #303438; }
 .sphere-settings {
   display: grid;
   padding: clamp(15px, 2.3vw, 30px);

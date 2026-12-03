@@ -2,13 +2,17 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, BufReader, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
 use tempfile::NamedTempFile;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
+
+const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_NOTE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ID_BYTES: usize = 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,26 +65,45 @@ impl Notes {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(read_failed(error)),
         };
-        read_notes(BufReader::new(file))
+        if file.metadata().map_err(read_failed)?.len() > MAX_FILE_BYTES {
+            return Err(file_too_large());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(read_failed)?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(file_too_large());
+        }
+        read_notes(bytes.as_slice())
     }
 
     fn write(&self, target: &Path, notes: &[Note]) -> NotesResult<()> {
-        let result = (|| -> io::Result<()> {
+        let result = (|| -> io::Result<bool> {
             fs::create_dir_all(&self.directory)?;
             let mut staging = NamedTempFile::new_in(&self.directory)?;
             serde_json::to_writer(&mut staging, notes)?;
             staging.flush()?;
+            if staging.as_file().metadata()?.len() > MAX_FILE_BYTES {
+                return Ok(false);
+            }
             staging.as_file().sync_all()?;
             let staging = staging.into_temp_path();
-            fs::rename(&staging, target)
+            fs::rename(&staging, target)?;
+            Ok(true)
         })();
-        result.map_err(|error| {
+        let written = result.map_err(|error| {
             NotesError::io(
                 "WRITE_FAILED",
                 "Не удалось записать заметки. Проверьте доступ к файлу и повторите.",
                 error,
             )
-        })
+        })?;
+        if written {
+            Ok(())
+        } else {
+            Err(file_too_large())
+        }
     }
 
     pub(super) fn list(&self) -> NotesResult<Vec<Note>> {
@@ -117,6 +140,13 @@ impl Notes {
     }
 
     pub(super) fn update(&self, id: &str, title: String, body: String) -> NotesResult<Note> {
+        validate_id_size(id)?;
+        if title.len().saturating_add(body.len()) > MAX_NOTE_BYTES {
+            return Err(NotesError::new(
+                "NOTE_TOO_LARGE",
+                "Заголовок и текст заметки вместе превышают 4 МиБ.",
+            ));
+        }
         self.mutate(|notes| {
             let note = notes
                 .iter_mut()
@@ -130,6 +160,7 @@ impl Notes {
     }
 
     pub(super) fn delete(&self, id: &str) -> NotesResult<()> {
+        validate_id_size(id)?;
         self.mutate(|notes| {
             let index = notes
                 .iter()
@@ -139,6 +170,23 @@ impl Notes {
             Ok(())
         })
     }
+}
+
+fn file_too_large() -> NotesError {
+    NotesError::new(
+        "FILE_TOO_LARGE",
+        "Файл заметок превышает 32 МиБ. Сохранённый файл оставлен без изменений.",
+    )
+}
+
+fn validate_id_size(id: &str) -> NotesResult<()> {
+    if id.len() > MAX_ID_BYTES {
+        return Err(NotesError::new(
+            "INVALID_NOTE_ID",
+            "Идентификатор заметки превышает 1 КиБ.",
+        ));
+    }
+    Ok(())
 }
 
 fn read_notes(reader: impl io::Read) -> NotesResult<Vec<Note>> {
@@ -352,6 +400,32 @@ mod tests {
                 .len(),
             12
         );
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_input_preserves_saved_notes() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let notes = Notes::new(directory.path().to_path_buf());
+        let note = notes.create().map_err(|error| error.message)?;
+        let target = directory.path().join("notes.json");
+        let original = fs::read(&target)?;
+        let error = notes
+            .update(&note.id, String::new(), "a".repeat(MAX_NOTE_BYTES + 1))
+            .expect_err("note must fit the IPC limit");
+        assert_eq!(error.code, "NOTE_TOO_LARGE");
+        assert_eq!(fs::read(&target)?, original);
+
+        File::options()
+            .write(true)
+            .open(&target)?
+            .set_len(MAX_FILE_BYTES + 1)?;
+        let oversized = fs::read(&target)?;
+        let error = notes
+            .create()
+            .expect_err("oversized file cannot be mutated");
+        assert_eq!(error.code, "FILE_TOO_LARGE");
+        assert_eq!(fs::read(&target)?, oversized);
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import { Plus, Search } from 'lucide-react'
 import { updatedLabel } from './format'
@@ -8,9 +8,11 @@ import {
   ready, saveErrors, searchQuery, selected, type NotesController,
 } from './model'
 
-function summary(body: string) {
-  return body.trim().replace(/\s+/g, ' ')
-}
+const NoteSummary = memo(function NoteSummary({ body, failed }: { body: string; failed: boolean }) {
+  return <span className="note-row-summary">
+    {failed ? <span className="note-error-mark">Ошибка сохранения</span> : body.trim().replace(/\s+/g, ' ') || 'Пустая заметка'}
+  </span>
+})
 
 export function NotesScreen({ controller, onCreate }: { controller: NotesController; onCreate: () => void }) {
   const notes = useAtomValue(confirmedNotes)
@@ -24,38 +26,47 @@ export function NotesScreen({ controller, onCreate }: { controller: NotesControl
   const failure = useAtomValue(loadError)
   const [query, setQuery] = useAtom(searchQuery)
   const listRef = useRef<HTMLUListElement>(null)
-  const previousList = useRef<{ ids: Set<string>; positions: Map<string, number> }>(null)
+  const previousList = useRef<{ notes: typeof notes; visibleIds: string[]; positions: Map<string, number> }>(null)
   const normalizedQuery = query.trim().toLocaleLowerCase('ru')
-  const visibleNotes = notes.filter((note) => {
+  const visibleNotes = normalizedQuery ? notes.filter((note) => {
     const draft = draftById.get(note.id)
     return `${draft?.title ?? note.title}\n${draft?.body ?? note.body}`.toLocaleLowerCase('ru').includes(normalizedQuery)
-  })
+  }) : notes
   const current = notes.find((note) => note.id === selectedId)
 
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
 
-    const ids = new Set(notes.map((note) => note.id))
+    const previous = previousList.current
+    const visibleIds = visibleNotes.map(({ id }) => id)
+    if (previous && previous.visibleIds.length === visibleIds.length
+      && visibleIds.every((id, index) => id === previous.visibleIds[index])) {
+      previous.notes = notes
+      return
+    }
+
+    const oldIds = new Set(previous?.notes.map(({ id }) => id))
+    const ids = new Set(notes.map(({ id }) => id))
     const rows = [...list.querySelectorAll<HTMLLIElement>('[data-note-id]')].map((row, index) => ({
       id: visibleNotes[index].id,
       row,
+      top: row.offsetTop,
     }))
-    const positions = new Map(rows.map(({ id, row }) => [id, row.offsetTop]))
-    const previous = previousList.current
-    previousList.current = { ids, positions }
+    const positions = new Map(rows.map(({ id, top }) => [id, top]))
+    previousList.current = { notes, visibleIds, positions }
     if (!previous || matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
-    const added = notes.some((note) => !previous.ids.has(note.id))
-    const removed = [...previous.ids].some((id) => !ids.has(id))
+    const added = notes.some((note) => !oldIds.has(note.id))
+    const removed = [...oldIds].some((id) => !ids.has(id))
     if (!added && !removed) return
 
     let shifted = false
     const options = { duration: 180, easing: 'cubic-bezier(.2, .75, .3, 1)' }
-    for (const { id, row } of rows) {
+    for (const { id, row, top } of rows) {
       const before = previous.positions.get(id)
-      const distance = before === undefined ? 0 : before - row.offsetTop
-      if (distance || !previous.ids.has(id)) {
+      const distance = before === undefined ? 0 : before - top
+      if (distance || !oldIds.has(id)) {
         shifted ||= distance !== 0
         row.getAnimations().forEach((animation) => animation.cancel())
         row.animate([
@@ -99,16 +110,13 @@ export function NotesScreen({ controller, onCreate }: { controller: NotesControl
             {visibleNotes.map((note) => {
               const draft = draftById.get(note.id)
               const title = (draft?.title ?? note.title).trim()
-              const excerpt = summary(draft?.body ?? note.body)
               const timestamp = new Date(note.updatedAt)
               return (
                 <li key={note.id} data-note-id={note.id}>
                   <button type="button" className="note-row" aria-current={note.id === selectedId ? 'true' : undefined}
                     onClick={() => controller.select(note.id)}>
                     <span className="note-row-title">{title || 'Без заголовка'}</span>
-                    <span className="note-row-summary">
-                      {errors.has(note.id) ? <span className="note-error-mark">Ошибка сохранения</span> : excerpt || 'Пустая заметка'}
-                    </span>
+                    <NoteSummary body={draft?.body ?? note.body} failed={errors.has(note.id)} />
                     {Number.isFinite(timestamp.getTime()) && <time dateTime={note.updatedAt}>{updatedLabel(timestamp)}</time>}
                   </button>
                 </li>
