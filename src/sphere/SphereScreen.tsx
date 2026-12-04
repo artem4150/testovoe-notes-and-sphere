@@ -11,6 +11,10 @@ const colors = [
 
 const scaleLabel = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
+export function loadSphere() {
+  return import('./scene')
+}
+
 export function SphereScreen() {
   const store = useStore()
   const [settings, change] = useAtom(sphereSettings)
@@ -24,7 +28,7 @@ export function SphereScreen() {
     let detached = false
     let dispose: (() => void) | undefined
 
-    void import('./scene').then(({ mountSphere }) => {
+    void loadSphere().then(({ mountSphere }) => {
       if (!detached) dispose = mountSphere(canvas, store, setSceneStatus)
     }).catch(() => {
       if (!detached) setSceneStatus('failed')

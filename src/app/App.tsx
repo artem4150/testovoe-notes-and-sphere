@@ -4,7 +4,7 @@ import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Box, FileText, Monitor, Moon, Sun } from 'lucide-react'
 import { NotesScreen } from '../notes/NotesScreen'
 import { actionError, closing, focusTitle } from '../notes/model'
-import { SphereScreen } from '../sphere/SphereScreen'
+import { loadSphere, SphereScreen } from '../sphere/SphereScreen'
 import { hiddenSaveErrorId, hiddenSaveErrorMessage, notes, openNote, screen } from './state'
 
 const screens = { notes: 'Заметки', sphere: '3D-сфера' } as const
@@ -27,6 +27,12 @@ function readTheme(): Theme {
 }
 
 const theme = atom<Theme>(readTheme())
+
+function preloadSphere() {
+  void loadSphere().catch(() => {
+    // SphereScreen reports loading errors when the user opens the scene.
+  })
+}
 
 export function App() {
   const [active, select] = useAtom(screen)
@@ -85,6 +91,7 @@ export function App() {
             onClick={() => select('notes')}><FileText size={19} aria-hidden="true" /></button>
           <button type="button" aria-label={screens.sphere} title={screens.sphere}
             aria-current={active === 'sphere' ? 'page' : undefined}
+            onMouseEnter={preloadSphere} onFocus={preloadSphere}
             onClick={() => { clearFocus(null); select('sphere') }}><Box size={19} aria-hidden="true" /></button>
         </nav>
         <button type="button" className="theme-control" aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
