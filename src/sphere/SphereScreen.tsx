@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue, useStore } from 'jotai'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Palette } from 'lucide-react'
 import type { SphereFrameStatus } from './scene'
 import { maxSphereSize, minSphereSize, sizeToStep, sphereSettings, sphereStorageError, stepToSize } from './settings'
@@ -13,6 +13,17 @@ const scaleLabel = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
 export function loadSphere() {
   return import('./scene')
+}
+
+function SceneLoading() {
+  const [showIndicator, setShowIndicator] = useState(false)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShowIndicator(true), 450)
+    return () => clearTimeout(timer)
+  }, [])
+
+  return showIndicator ? <p className="scene-loading" role="status">Загружаем 3D-сцену…</p> : null
 }
 
 export function SphereScreen() {
@@ -47,16 +58,18 @@ export function SphereScreen() {
         <div className="sphere-viewport">
           <canvas key={sceneAttempt} ref={attachCanvas} inert={sceneStatus !== 'ready'}
             tabIndex={0} aria-label="Область 3D-сцены. Перетаскивание поворачивает камеру, колесо меняет размер сферы." />
-          {sceneStatus === 'loading' && <p className="scene-loading sphere-scene-status" role="status">Загружаем 3D-сцену…</p>}
-          {sceneStatus === 'failed' && <div className="sphere-scene-status sphere-scene-error">
-            <p role="alert">Не удалось отрисовать 3D-сцену.</p>
-            <button type="button" className="quiet-button" onClick={() => {
-              setSceneStatus('loading')
-              setSceneAttempt((attempt) => attempt + 1)
-            }}>
-              Повторить запуск
-            </button>
-          </div>}
+          <div className="sphere-scene-status" data-status={sceneStatus}>
+            {sceneStatus === 'loading' && <SceneLoading />}
+            {sceneStatus === 'failed' && <>
+              <p role="alert">Не удалось отрисовать 3D-сцену.</p>
+              <button type="button" className="quiet-button" onClick={() => {
+                setSceneStatus('loading')
+                setSceneAttempt((attempt) => attempt + 1)
+              }}>
+                Повторить запуск
+              </button>
+            </>}
+          </div>
         </div>
         <aside className="sphere-settings" aria-labelledby="sphere-settings-title">
           <h2 id="sphere-settings-title">Параметры сферы</h2>

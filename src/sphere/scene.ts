@@ -210,13 +210,6 @@ export function mountSphere(
       needsRender = true
     }
 
-    function refreshResources() {
-      if (disposed) return
-      shadowMap?.resetRefreshCounter()
-      readyToRender = true
-      resetRotationClock()
-    }
-
     applySettings()
     unsubscribe = store.sub(sphereSettings, applySettings)
     observer = new ResizeObserver(resize)
@@ -225,18 +218,13 @@ export function mountSphere(
     page.addEventListener('visibilitychange', resetRotationClock)
     resize()
     trackFirstFrame()
-    activeScene.executeWhenReady(refreshResources, true)
     engine.onContextLostObservable.add(() => {
       readyToRender = false
       firstFramePending = true
       onStatus('loading')
       trackFirstFrame()
     })
-    engine.onContextRestoredObservable.add(() => {
-      readyToRender = false
-      resize()
-      activeScene.executeWhenReady(refreshResources, true)
-    })
+    engine.onContextRestoredObservable.add(resize)
 
     let drewSphere = false
     sphere.onAfterRenderObservable.add(() => {
@@ -246,7 +234,7 @@ export function mountSphere(
     let renderedBeta = orbit.beta
     let renderedRadius = orbit.radius
     engine.runRenderLoop(() => {
-      if (disposed || !readyToRender || page.visibilityState !== 'visible'
+      if (disposed || page.visibilityState !== 'visible'
         || canvas.clientWidth === 0 || canvas.clientHeight === 0) return
       // Camera.update() runs inside render before drawing. Poll inputs on idle frames
       // so keyboard and pointer input can wake the scene without a second update.
@@ -256,11 +244,6 @@ export function mountSphere(
         render(false)
         return
       }
-      // The first frame after resuming can include time spent in the background.
-      if (autoRotate && !skipRotationFrame) {
-        sphere.rotation.y += rotationRadiansPerSecond * engine.getDeltaTime() / 1000
-      }
-      skipRotationFrame = false
       render(true)
     })
 
@@ -269,6 +252,19 @@ export function mountSphere(
       // Babylon installs scene-bound floating-origin state even when the feature is disabled.
       const { getScene, eyeAtCamera } = FloatingOriginCurrentScene
       try {
+        if (!readyToRender) {
+          // Check readiness on frame boundaries instead of Babylon's 100 ms timer.
+          activeScene.incrementRenderId()
+          if (!activeScene.isReady(true)) return
+          shadowMap?.resetRefreshCounter()
+          readyToRender = true
+          skipRotationFrame = true
+        }
+        // The first frame after resuming can include time spent in the background.
+        if (autoRotate && !skipRotationFrame) {
+          sphere.rotation.y += rotationRadiansPerSecond * engine.getDeltaTime() / 1000
+        }
+        skipRotationFrame = false
         drewSphere = false
         activeScene.render(updateCamera)
         renderedAlpha = orbit.alpha

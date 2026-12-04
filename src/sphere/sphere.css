@@ -18,7 +18,8 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #d3d4d6;
+  /* Match the rendered studio floor away from the shadow. */
+  background: #b4b5b6;
 }
 .sphere-viewport canvas {
   position: absolute;
@@ -44,7 +45,12 @@
   color: #303438;
   text-align: center;
 }
-.sphere-scene-status.scene-loading::before { border-color: #b6b8bb; border-top-color: #303438; }
+.sphere-scene-status .scene-loading { padding: 0; color: inherit; }
+.sphere-scene-status .scene-loading::before { border-color: #b6b8bb; border-top-color: #303438; }
+.sphere-scene-status[data-status="ready"] { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .sphere-scene-status[data-status="ready"] { transition: opacity 160ms ease-out; }
+}
 .sphere-settings {
   display: grid;
   padding: clamp(15px, 2.3vw, 30px);
