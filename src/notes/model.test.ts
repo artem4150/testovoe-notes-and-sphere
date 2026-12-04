@@ -66,22 +66,37 @@ await test('debounce, a newer revision during a write, and closing with another 
   assert.equal(store.get(drafts).size, 0)
 })
 
-await test('a late list error leaves the newest selection and local draft intact', async () => {
+await test('a burst of creations coalesces refreshes and preserves selection and draft', async () => {
   const previous = deferred<Note[]>()
   const latest = deferred<Note[]>()
+  const refreshStarted = deferred<void>()
   let requests = 0
   const { store, controller } = fixture({
-    getNotes: () => (++requests === 1 ? previous : latest).promise,
+    getNotes: () => {
+      if (++requests === 1) return previous.promise
+      refreshStarted.resolve()
+      return latest.promise
+    },
   })
   const firstLoad = controller.load()
   controller.created(note('C'))
-  controller.edit('C', 'body', 'локальный текст')
-  latest.resolve([note('C'), note('A'), note('B')])
-  await latest.promise
+  controller.created(note('D'))
+  controller.edit('D', 'body', 'локальный текст')
+  assert.equal(requests, 1)
+  assert.equal(store.get(selected), 'D')
+  assert.deepEqual(store.get(confirmedNotes).map(({ id }) => id), ['D', 'C', 'A', 'B'])
+
   previous.reject(new Error('Устаревший ответ'))
+  await refreshStarted.promise
+  assert.equal(requests, 2)
+  assert.equal(store.get(loadError), null)
+  assert.equal(store.get(loading), true)
+
+  latest.resolve([note('D'), note('C'), note('A', 'с сервера'), note('B')])
   await firstLoad
-  assert.equal(store.get(selected), 'C')
-  assert.equal(store.get(drafts).get('C')?.body, 'локальный текст')
+  assert.equal(store.get(confirmedNotes).find(({ id }) => id === 'A')?.body, 'с сервера')
+  assert.equal(store.get(selected), 'D')
+  assert.equal(store.get(drafts).get('D')?.body, 'локальный текст')
   assert.equal(store.get(loadError), null)
   assert.equal(store.get(loading), false)
   await controller.flushForClose()
@@ -111,16 +126,23 @@ await test('a list snapshot from before deletion triggers a refresh without rest
   const old = deferred<Note[]>()
   const fresh = deferred<Note[]>()
   let requests = 0
-  const { store, controller } = fixture({ getNotes: () => (++requests === 1 ? old : fresh).promise })
+  const refreshStarted = deferred<void>()
+  const { store, controller } = fixture({
+    getNotes: () => {
+      if (++requests === 1) return old.promise
+      refreshStarted.resolve()
+      return fresh.promise
+    },
+  })
   const load = controller.load()
   await controller.remove('B')
   old.resolve([note('A'), note('B')])
-  await load
+  await refreshStarted.promise
   assert.equal(requests, 2)
   assert.deepEqual(store.get(confirmedNotes).map(({ id }) => id), ['A'])
   assert.equal(store.get(loading), true)
   fresh.resolve([note('A')])
-  await fresh.promise
+  await load
 })
 
 await test('a final write failure preserves the latest draft for retry', async () => {

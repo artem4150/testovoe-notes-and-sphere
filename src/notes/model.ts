@@ -55,7 +55,7 @@ export function createNotesController(store: Store, api: NotesApi, debounce = 45
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const mutations = new Set<Promise<void>>()
   let version = 0
-  let lastRequest = 0
+  let listInFlight = false
   let lastRevision = 0
 
   function report(error: unknown) {
@@ -68,26 +68,31 @@ export function createNotesController(store: Store, api: NotesApi, debounce = 45
   }
 
   async function load() {
-    const request = ++lastRequest
-    const snapshotVersion = version
-    store.set(loading, true)
-    store.set(loadError, null)
-    const result = await api.getNotes().then(
-      (notes) => ({ notes }),
-      (error: unknown) => ({ error }),
-    )
-    if (request !== lastRequest) return
-    if (snapshotVersion !== version) {
-      void load()
-      return
+    if (listInFlight) return
+    listInFlight = true
+    try {
+      store.set(loading, true)
+      store.set(loadError, null)
+      let snapshotVersion: number
+      do {
+        snapshotVersion = version
+        const result = await api.getNotes().then(
+          (notes) => ({ notes }),
+          (error: unknown) => ({ error }),
+        )
+        if (snapshotVersion !== version) continue
+
+        if ('notes' in result) {
+          store.set(confirmedNotes, result.notes)
+          if (store.get(selected) === null) select(result.notes[0]?.id ?? null)
+        } else {
+          store.set(loadError, errorMessage(result.error))
+        }
+      } while (snapshotVersion !== version)
+    } finally {
+      listInFlight = false
+      store.set(loading, false)
     }
-    if ('notes' in result) {
-      store.set(confirmedNotes, result.notes)
-      if (store.get(selected) === null) select(result.notes[0]?.id ?? null)
-    } else {
-      store.set(loadError, errorMessage(result.error))
-    }
-    store.set(loading, false)
   }
 
   function stopTimer(id: string) {

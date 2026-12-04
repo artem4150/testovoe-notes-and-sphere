@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -82,8 +82,11 @@ impl Notes {
         let result = (|| -> io::Result<bool> {
             fs::create_dir_all(&self.directory)?;
             let mut staging = NamedTempFile::new_in(&self.directory)?;
-            serde_json::to_writer(&mut staging, notes)?;
-            staging.flush()?;
+            {
+                let mut writer = BufWriter::new(staging.as_file_mut());
+                serde_json::to_writer(&mut writer, notes)?;
+                writer.flush()?;
+            }
             if staging.as_file().metadata()?.len() > MAX_FILE_BYTES {
                 return Ok(false);
             }
