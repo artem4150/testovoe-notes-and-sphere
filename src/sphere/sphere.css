@@ -31,7 +31,7 @@
 }
 .sphere-viewport canvas:active { cursor: grabbing; }
 .sphere-viewport canvas:focus-visible { outline-offset: -3px; }
-.sphere-viewport canvas[data-ready="false"] { visibility: hidden; }
+/* Keep the WebGL canvas in WebKit's paint tree while it presents the first frame. */
 .sphere-scene-status {
   position: absolute;
   inset: 0;
@@ -40,6 +40,7 @@
   justify-items: center;
   gap: 14px;
   padding: 20px;
+  background: inherit;
   color: #303438;
   text-align: center;
 }

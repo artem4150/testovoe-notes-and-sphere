@@ -6,6 +6,7 @@ import { connectDesktop } from './app/connectDesktop'
 import { notes, store } from './app/state'
 import { desktop } from './desktop'
 import './style.css'
+import './sphere/sphere.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Не найдена точка монтирования приложения.')

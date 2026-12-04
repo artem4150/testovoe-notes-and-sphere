@@ -1,9 +1,8 @@
 import { useAtom, useAtomValue, useStore } from 'jotai'
 import { useCallback, useState } from 'react'
 import { Palette } from 'lucide-react'
-import { mountSphere, type SphereFrameStatus } from './scene'
+import type { SphereFrameStatus } from './scene'
 import { maxSphereSize, minSphereSize, sizeToStep, sphereSettings, sphereStorageError, stepToSize } from './settings'
-import './sphere.css'
 
 const colors = [
   ['Жемчужный', '#e3e3e3'], ['Светло-серый', '#c8c8c8'], ['Каменный', '#a6a6a6'],
@@ -22,11 +21,18 @@ export function SphereScreen() {
 
   const attachCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
     if (!canvas) return
-    setSceneStatus('loading')
-    try {
-      return mountSphere(canvas, store, setSceneStatus)
-    } catch {
-      setSceneStatus('failed')
+    let detached = false
+    let dispose: (() => void) | undefined
+
+    void import('./scene').then(({ mountSphere }) => {
+      if (!detached) dispose = mountSphere(canvas, store, setSceneStatus)
+    }).catch(() => {
+      if (!detached) setSceneStatus('failed')
+    })
+
+    return () => {
+      detached = true
+      dispose?.()
     }
   }, [store])
 
@@ -35,12 +41,15 @@ export function SphereScreen() {
       <h1 id="sphere-title" className="visually-hidden">3D-сфера</h1>
       <div className="sphere-layout">
         <div className="sphere-viewport">
-          <canvas key={sceneAttempt} ref={attachCanvas} data-ready={sceneStatus === 'ready'}
+          <canvas key={sceneAttempt} ref={attachCanvas} inert={sceneStatus !== 'ready'}
             tabIndex={0} aria-label="Область 3D-сцены. Перетаскивание поворачивает камеру, колесо меняет размер сферы." />
           {sceneStatus === 'loading' && <p className="scene-loading sphere-scene-status" role="status">Загружаем 3D-сцену…</p>}
           {sceneStatus === 'failed' && <div className="sphere-scene-status sphere-scene-error">
             <p role="alert">Не удалось отрисовать 3D-сцену.</p>
-            <button type="button" className="quiet-button" onClick={() => setSceneAttempt((attempt) => attempt + 1)}>
+            <button type="button" className="quiet-button" onClick={() => {
+              setSceneStatus('loading')
+              setSceneAttempt((attempt) => attempt + 1)
+            }}>
               Повторить запуск
             </button>
           </div>}

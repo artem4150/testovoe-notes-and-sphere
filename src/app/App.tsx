@@ -1,12 +1,12 @@
-import { lazy, Suspense, useLayoutEffect, useRef, type MouseEvent } from 'react'
+import { useLayoutEffect, useRef, type MouseEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { Box, FileText, Monitor, Moon, Sun } from 'lucide-react'
 import { NotesScreen } from '../notes/NotesScreen'
 import { actionError, closing, focusTitle } from '../notes/model'
+import { SphereScreen } from '../sphere/SphereScreen'
 import { hiddenSaveErrorId, hiddenSaveErrorMessage, notes, openNote, screen } from './state'
 
-const SphereScreen = lazy(() => import('../sphere/SphereScreen').then(({ SphereScreen }) => ({ default: SphereScreen })))
 const screens = { notes: 'Заметки', sphere: '3D-сфера' } as const
 type Theme = 'system' | 'light' | 'dark'
 const themeKey = 'medtestovoe.theme'
@@ -105,7 +105,7 @@ export function App() {
         {active === 'notes'
           ? <NotesScreen controller={notes} onCreate={() => void notes.create(openNote)} />
           : <div className="sphere-page">
-              <Suspense fallback={<p className="scene-loading" role="status">Загружаем 3D-сцену…</p>}><SphereScreen /></Suspense>
+              <SphereScreen />
             </div>}
       </div>
     </main>
